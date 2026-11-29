@@ -2,6 +2,7 @@ import net from "net";
 import { setTimeout as delay } from "timers/promises";
 
 const FUZZ = /FUZZ/g;
+const MAX_BODY = 16 * 1024 * 1024;
 
 const replaceDeep = (value, word) => {
   if (typeof value === "string") return value.replace(FUZZ, word);
@@ -137,7 +138,26 @@ export const createRequester = (config) => {
           return { hidden: true };
         }
 
-        const bytes = new Uint8Array(await res.arrayBuffer());
+        const reader = res.body?.getReader();
+        const chunks = [];
+        let received = 0;
+        while (reader) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.length;
+          if (received >= MAX_BODY) {
+            await reader.cancel();
+            break;
+          }
+        }
+        const bytes = new Uint8Array(Math.min(received, MAX_BODY));
+        let offset = 0;
+        for (const chunk of chunks) {
+          const part = chunk.subarray(0, bytes.length - offset);
+          bytes.set(part, offset);
+          offset += part.length;
+        }
         const { words, lines } = measure(bytes);
         const result = {
           url: target,

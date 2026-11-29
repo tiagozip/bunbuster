@@ -161,7 +161,7 @@ const runScan = (context) =>
       const tag = tcp ? ansis.blue("[TCP]") : statusColor(hit.status)(`[${hit.status}]`);
       const details = tcp
         ? ""
-        : ansis.gray(` (${formatSize(hit.size)}, ${hit.words}w, ${hit.lines}l${hit.redirect ? `, -> ${hit.redirect}` : ""})`);
+        : ansis.gray(` (${formatSize(hit.size)}, ${hit.words}w, ${hit.lines}l${hit.redirect ? `, -> ${hit.redirect.replace(/[\x00-\x1f\x7f-\x9f]/g, "")}` : ""})`);
       clear();
       out.write(`${tag} ${hit.url}${details}\n`);
     };
@@ -410,7 +410,8 @@ program
       }
       process.exit(summary.code);
     } catch (e) {
-      const logfile = `${os.tmpdir()}/BUNBUSTER_CRASH.log`;
+      const logfile = `${fs.mkdtempSync(`${os.tmpdir()}/bunbuster-`)}/BUNBUSTER_CRASH.log`;
+      const secretFlag = /^(-H|--header|--proxy|-d|--data|-o|--opts)$/;
 
       fs.writeFileSync(
         logfile,
@@ -418,13 +419,19 @@ program
           err: e.message,
           stack: e.stack,
           bunv: process.versions.bun,
-          args: process.argv,
+          args: process.argv.map((arg, i, all) => {
+            if (secretFlag.test(all[i - 1] ?? "")) return "[redacted]";
+            if (/^(--header|--proxy|--data|--opts)=/.test(arg)) return `${arg.split("=")[0]}=[redacted]`;
+            if (/^-[Hdo]./.test(arg)) return `${arg.slice(0, 2)}[redacted]`;
+            return arg.replace(/\/\/[^/@\s]*@/, "//[redacted]@");
+          }),
           os: {
             platform: `${os.platform()} ${os.release()} (${os.arch()})`,
             cpu: os.cpus()[0]?.model,
             mem: `${os.freemem()}/${os.totalmem()}`,
           },
-        })
+        }),
+        { mode: 0o600, flag: "wx" }
       );
 
       console.error(
